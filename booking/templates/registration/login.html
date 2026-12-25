@@ -1,0 +1,68 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in — StagePass</title>
+  <link rel="stylesheet" href="{% static 'booking/styles.css' %}">
+</head>
+<body class="auth-page">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="{% url 'dashboard' %}" class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span>StagePass</span>
+      </a>
+      <a href="{% url 'dashboard' %}" class="btn btn-outline btn-sm">View Seat Map</a>
+    </div>
+  </header>
+
+  <main class="auth-main">
+    <section class="card auth-card">
+      <p class="eyebrow">Welcome back</p>
+      <h1>Log in to your account</h1>
+      <p class="auth-subtitle">Sign in to hold concert seats and complete your booking.</p>
+
+      {% if form.errors %}
+        <div class="toast error" role="alert">
+          Invalid username or password. Please try again.
+        </div>
+      {% endif %}
+
+      <form method="post" class="login-form">
+        {% csrf_token %}
+        <div class="field">
+          <label for="id_username">Username</label>
+          <input
+            type="text"
+            name="username"
+            id="id_username"
+            autocomplete="username"
+            autofocus
+            required
+          >
+        </div>
+        <div class="field">
+          <label for="id_password">Password</label>
+          <input
+            type="password"
+            name="password"
+            id="id_password"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+        {% if next %}
+          <input type="hidden" name="next" value="{{ next }}">
+        {% endif %}
+        <button type="submit" class="btn btn-primary btn-block">Log in</button>
+      </form>
+
+      <p class="auth-back">
+        <a href="{% url 'dashboard' %}" class="text-link">← Back to seat map</a>
+      </p>
+    </section>
+  </main>
+</body>
+</html>
