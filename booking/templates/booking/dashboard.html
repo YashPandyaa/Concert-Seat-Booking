@@ -48,11 +48,49 @@
 
     <div id="message" class="toast hidden" role="status" aria-live="polite"></div>
 
+    <section class="stats-bar" aria-label="Live seat availability summary">
+      <button type="button" class="stat-pill active" data-status-filter="all">
+        <span class="stat-label">Total</span>
+        <strong id="stat-total" class="stat-value">—</strong>
+      </button>
+      <button type="button" class="stat-pill" data-status-filter="free">
+        <span class="stat-label"><span class="stat-dot free"></span>Free</span>
+        <strong id="stat-free" class="stat-value">—</strong>
+      </button>
+      <button type="button" class="stat-pill" data-status-filter="held">
+        <span class="stat-label"><span class="stat-dot held"></span>Held</span>
+        <strong id="stat-held" class="stat-value">—</strong>
+      </button>
+      <button type="button" class="stat-pill" data-status-filter="sold">
+        <span class="stat-label"><span class="stat-dot sold"></span>Sold</span>
+        <strong id="stat-sold" class="stat-value">—</strong>
+      </button>
+      <div class="stat-pill stat-info">
+        <span class="stat-label">From</span>
+        <strong id="stat-min-price" class="stat-value">—</strong>
+      </div>
+    </section>
+
     <div class="booking-layout">
       <section class="card seat-card" aria-label="Seat map">
         <div class="card-head">
           <h2>Select Your Seats</h2>
           <span id="sync-status" class="sync-status">Live · updates every 3s</span>
+        </div>
+
+        <div class="filter-bar" aria-label="Filter seats">
+          <div id="row-filters" class="filter-group">
+            <button type="button" class="filter-chip active" data-row="all">All rows</button>
+          </div>
+          <div class="filter-group">
+            <select id="price-filter" class="filter-select" aria-label="Filter by price">
+              <option value="all">All prices</option>
+              <option value="80">Up to $80</option>
+              <option value="120">Up to $120</option>
+              <option value="150">$100+</option>
+            </select>
+            <button id="clear-filters-btn" type="button" class="btn btn-link hidden">Reset</button>
+          </div>
         </div>
 
         <div class="stage-wrap" aria-hidden="true">
@@ -63,6 +101,10 @@
 
         <div class="seat-scroll">
           <div id="seat-grid" class="seat-grid">Loading seat map…</div>
+        </div>
+
+        <div id="seat-preview" class="seat-preview" aria-live="polite">
+          <span class="muted">Hover or focus any seat to see price, live viewers, and status.</span>
         </div>
 
         <div class="legend" aria-label="Seat colour legend">
@@ -90,7 +132,10 @@
         <div class="summary-block">
           <div class="summary-label-row">
             <span class="summary-label">Selected seats</span>
-            <span class="summary-hint">Max <span id="max-seats">6</span></span>
+            <div class="summary-hint-actions">
+              <button id="clear-selection-btn" type="button" class="btn btn-link hidden">Clear</button>
+              <span class="summary-hint">Max <span id="max-seats">6</span></span>
+            </div>
           </div>
           <div id="selected-list" class="seat-chips">
             <span class="muted">No seats selected</span>
@@ -124,6 +169,9 @@
           <div class="summary-label-row">
             <span class="summary-label">Your held seats</span>
             <span class="countdown-pill" id="countdown">--:--</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="countdown-bar" class="progress-fill"></div>
           </div>
           <div id="held-list" class="seat-chips"></div>
         </div>

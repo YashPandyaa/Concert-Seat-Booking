@@ -3,6 +3,17 @@
 
   const isAuthenticated = document.body.dataset.authenticated === "true";
   const seatGridEl = document.getElementById("seat-grid");
+  const seatPreviewEl = document.getElementById("seat-preview");
+  const rowFiltersEl = document.getElementById("row-filters");
+  const priceFilterEl = document.getElementById("price-filter");
+  const clearFiltersBtn = document.getElementById("clear-filters-btn");
+  const clearSelectionBtn = document.getElementById("clear-selection-btn");
+  const statTotalEl = document.getElementById("stat-total");
+  const statFreeEl = document.getElementById("stat-free");
+  const statHeldEl = document.getElementById("stat-held");
+  const statSoldEl = document.getElementById("stat-sold");
+  const statMinPriceEl = document.getElementById("stat-min-price");
+  const statPills = document.querySelectorAll(".stat-pill[data-status-filter]");
   const selectedListEl = document.getElementById("selected-list");
   const viewerInfoEl = document.getElementById("viewer-info");
   const suggestionsBoxEl = document.getElementById("suggestions-box");
@@ -17,6 +28,7 @@
   const heldListEl = document.getElementById("held-list");
   const idleCountdownRowEl = document.getElementById("idle-countdown-row");
   const countdownEl = document.getElementById("countdown");
+  const countdownBarEl = document.getElementById("countdown-bar");
   const totalLabelEl = document.getElementById("total-label");
   const totalPriceEl = document.getElementById("total-price");
   const holdBtn = document.getElementById("hold-btn");
@@ -30,9 +42,15 @@
 
   let seats = [];
   let maxSeats = 6;
+  let holdDurationMinutes = 5;
   let selectedIds = new Set();
   let suggestedSeats = [];
   let waitlistCandidate = null;
+  let statusFilter = "all";
+  let rowFilter = "all";
+  let priceFilter = "all";
+  let knownRowsKey = "";
+  let hoveredSeatId = null;
   let serverTimeOffsetMs = 0;
   let activeHoldKey = null;
   let activeHoldIdempotencyKey = null;
@@ -81,11 +99,148 @@
     return minutes + ":" + seconds;
   }
 
+  function matchesFilters(seat) {
+    if (statusFilter !== "all" && seat.status !== statusFilter) return false;
+    if (rowFilter !== "all" && seat.row !== rowFilter) return false;
+    const price = Number(seat.price);
+    if (priceFilter === "80" && price > 80) return false;
+    if (priceFilter === "120" && price > 120) return false;
+    if (priceFilter === "150" && price < 100) return false;
+    return true;
+  }
+
+  function hasActiveFilter() {
+    return statusFilter !== "all" || rowFilter !== "all" || priceFilter !== "all";
+  }
+
+  function updateStats() {
+    const freeSeats = seats.filter((s) => s.status === "free");
+    const heldCount = seats.filter((s) => s.status === "held").length;
+    const soldCount = seats.filter((s) => s.status === "sold").length;
+    statTotalEl.textContent = String(seats.length);
+    statFreeEl.textContent = String(freeSeats.length);
+    statHeldEl.textContent = String(heldCount);
+    statSoldEl.textContent = String(soldCount);
+
+    if (freeSeats.length > 0) {
+      const minPrice = Math.min(...freeSeats.map((s) => Number(s.price)));
+      statMinPriceEl.textContent = "$" + minPrice.toFixed(0);
+    } else {
+      statMinPriceEl.textContent = "—";
+    }
+
+    for (const pill of statPills) {
+      pill.classList.toggle("active", pill.dataset.statusFilter === statusFilter);
+    }
+    clearFiltersBtn.classList.toggle("hidden", !hasActiveFilter());
+  }
+
+  function renderRowFilterButtons() {
+    const rows = Array.from(new Set(seats.map((s) => s.row))).sort();
+    const newKey = rows.join(",");
+    if (newKey !== knownRowsKey) {
+      knownRowsKey = newKey;
+      rowFiltersEl.innerHTML = "";
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = "filter-chip";
+      allBtn.dataset.row = "all";
+      allBtn.textContent = "All rows";
+      allBtn.addEventListener("click", () => {
+        rowFilter = "all";
+        renderSeats();
+      });
+      rowFiltersEl.appendChild(allBtn);
+
+      for (const row of rows) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "filter-chip";
+        btn.dataset.row = row;
+        btn.textContent = "Row " + row;
+        btn.addEventListener("click", () => {
+          rowFilter = rowFilter === row ? "all" : row;
+          renderSeats();
+        });
+        rowFiltersEl.appendChild(btn);
+      }
+    }
+
+    for (const btn of rowFiltersEl.querySelectorAll(".filter-chip")) {
+      btn.classList.toggle("active", btn.dataset.row === rowFilter);
+    }
+  }
+
+  function renderSeatPreview(seat) {
+    seatPreviewEl.innerHTML = "";
+    if (!seat) {
+      const span = document.createElement("span");
+      span.className = "muted";
+      span.textContent = "Hover or focus any seat to see price, live viewers, and status.";
+      seatPreviewEl.appendChild(span);
+      return;
+    }
+
+    const main = document.createElement("span");
+    main.className = "preview-main";
+    main.textContent = "Seat " + seat.code + " · " + formatMoney(seat.price);
+
+    const badge = document.createElement("span");
+    badge.className = "status-badge";
+    if (seat.status === "sold") {
+      badge.classList.add("failed");
+      badge.textContent = seat.sold_to_me ? "Sold to you" : "Sold";
+    } else if (seat.offered_to_me) {
+      badge.classList.add("offered");
+      badge.textContent = "Offered to you";
+    } else if (seat.status === "held" && seat.held_by_me) {
+      badge.classList.add("waiting");
+      badge.textContent = "Held by you";
+    } else if (seat.status === "held") {
+      badge.classList.add("pending");
+      badge.textContent = "Held";
+    } else if (selectedIds.has(seat.id)) {
+      badge.classList.add("offered");
+      badge.textContent = "Selected";
+    } else {
+      badge.classList.add("paid");
+      badge.textContent = "Free";
+    }
+    main.appendChild(badge);
+    seatPreviewEl.appendChild(main);
+
+    const metaParts = [];
+    if (seat.viewer_count > 0) metaParts.push(viewerLabel(seat.viewer_count));
+    if (seat.waitlist_count > 0) metaParts.push(seat.waitlist_count + " on waitlist");
+
+    if (!isAuthenticated) {
+      metaParts.push("Log in to book");
+    } else if (seat.status === "sold") {
+      metaParts.push("Unavailable");
+    } else if (seat.offered_to_me) {
+      metaParts.push("Click to claim");
+    } else if (seat.status === "held" && seat.held_by_me) {
+      metaParts.push("Complete payment in summary");
+    } else if (seat.status === "held") {
+      metaParts.push(seat.on_my_waitlist ? "Already on waitlist" : "Click to join waitlist");
+    } else if (selectedIds.has(seat.id)) {
+      metaParts.push("Click to remove");
+    } else {
+      metaParts.push("Click to select");
+    }
+
+    const meta = document.createElement("span");
+    meta.className = "preview-meta";
+    meta.textContent = metaParts.join(" · ");
+    seatPreviewEl.appendChild(meta);
+  }
+
   function setBusy(busy, labelTarget) {
     isRequestInFlight = busy;
     refreshBtn.disabled = busy;
     if (selectSuggestedBtn) selectSuggestedBtn.disabled = busy;
     if (joinWaitlistBtn) joinWaitlistBtn.disabled = busy;
+    if (clearSelectionBtn) clearSelectionBtn.disabled = busy;
     if (busy) {
       holdBtn.disabled = true;
       payBtn.disabled = true;
@@ -98,7 +253,7 @@
     }
   }
 
-  function renderChips(container, list, className, emptyText) {
+  function renderChips(container, list, className, emptyText, removable) {
     container.innerHTML = "";
     if (!list.length) {
       const span = document.createElement("span");
@@ -110,7 +265,18 @@
     for (const seat of list) {
       const chip = document.createElement("span");
       chip.className = "chip" + (className ? " " + className : "");
-      chip.textContent = seat.code + " · " + formatMoney(seat.price);
+      chip.appendChild(document.createTextNode(seat.code + " · " + formatMoney(seat.price)));
+
+      if (removable && !isRequestInFlight) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "chip-remove";
+        removeBtn.setAttribute("aria-label", "Remove seat " + seat.code);
+        removeBtn.textContent = "×";
+        removeBtn.addEventListener("click", () => toggleSeat(seat.id));
+        chip.appendChild(removeBtn);
+      }
+
       container.appendChild(chip);
     }
   }
@@ -122,7 +288,7 @@
       return;
     }
     suggestionsBoxEl.classList.remove("hidden");
-    renderChips(suggestionsListEl, suggestedSeats, "", "");
+    renderChips(suggestionsListEl, suggestedSeats, "", "", false);
   }
 
   function renderWaitlistPrompt() {
@@ -156,9 +322,9 @@
     const selectedSeats = seats.filter((s) => selectedIds.has(s.id));
     const myHeldSeats = seats.filter((s) => s.held_by_me);
 
-    renderChips(selectedListEl, selectedSeats, "", "No seats selected");
+    clearSelectionBtn.classList.toggle("hidden", selectedSeats.length === 0 || !isAuthenticated);
+    renderChips(selectedListEl, selectedSeats, "", "No seats selected", true);
 
-    // Live viewer info for selected seats (informational only).
     const viewed = selectedSeats.filter((s) => s.viewer_count > 0);
     if (viewed.length > 0) {
       viewerInfoEl.textContent = viewed
@@ -186,13 +352,15 @@
 
       activeHoldBlockEl.classList.remove("hidden");
       idleCountdownRowEl.classList.add("hidden");
-      renderChips(heldListEl, myHeldSeats, "held-chip", "");
+      renderChips(heldListEl, myHeldSeats, "held-chip", "", false);
       updateCountdownDisplay();
     } else {
       activeHoldBlockEl.classList.add("hidden");
       idleCountdownRowEl.classList.remove("hidden");
       countdownEl.textContent = "--:--";
       countdownEl.classList.remove("urgent");
+      countdownBarEl.style.width = "0%";
+      countdownBarEl.classList.remove("urgent");
       activeHoldKey = null;
       activeHoldIdempotencyKey = null;
       earliestHoldExpiryMs = null;
@@ -218,6 +386,9 @@
   }
 
   function renderSeats() {
+    updateStats();
+    renderRowFilterButtons();
+
     const rows = {};
     for (const seat of seats) {
       if (!rows[seat.row]) rows[seat.row] = [];
@@ -239,11 +410,27 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "seat";
+        if (!matchesFilters(seat)) {
+          btn.classList.add("dimmed");
+        }
         btn.setAttribute("aria-label", "Seat " + seat.code + " " + formatMoney(seat.price));
 
         const viewerSuffix = seat.viewer_count > 0
           ? " · " + viewerLabel(seat.viewer_count)
           : "";
+
+        btn.addEventListener("mouseenter", () => {
+          hoveredSeatId = seat.id;
+          renderSeatPreview(seat);
+        });
+        btn.addEventListener("focus", () => {
+          hoveredSeatId = seat.id;
+          renderSeatPreview(seat);
+        });
+        btn.addEventListener("mouseleave", () => {
+          hoveredSeatId = null;
+          renderSeatPreview(null);
+        });
 
         if (seat.status === "sold") {
           btn.classList.add("sold");
@@ -268,6 +455,7 @@
           btn.addEventListener("click", () => {
             waitlistCandidate = seat;
             renderWaitlistPrompt();
+            renderSeatPreview(seat);
           });
         } else {
           const isSelected = selectedIds.has(seat.id);
@@ -288,6 +476,11 @@
       rowDiv.appendChild(priceLabel);
 
       seatGridEl.appendChild(rowDiv);
+    }
+
+    if (hoveredSeatId !== null) {
+      const latestHovered = seats.find((s) => s.id === hoveredSeatId);
+      renderSeatPreview(latestHovered || null);
     }
 
     updateSummary();
@@ -326,6 +519,13 @@
     sendViewingHeartbeat();
   }
 
+  function clearSelection() {
+    if (isRequestInFlight || selectedIds.size === 0) return;
+    selectedIds.clear();
+    renderSeats();
+    sendViewingHeartbeat();
+  }
+
   function selectSuggested() {
     if (isRequestInFlight || !suggestedSeats.length) return;
     for (const seat of suggestedSeats) {
@@ -345,16 +545,21 @@
     if (earliestHoldExpiryMs === null) {
       countdownEl.textContent = "--:--";
       countdownEl.classList.remove("urgent");
+      countdownBarEl.style.width = "0%";
+      countdownBarEl.classList.remove("urgent");
       return;
     }
     const nowServerMs = Date.now() + serverTimeOffsetMs;
-    const remainingMs = earliestHoldExpiryMs - nowServerMs;
+    const remainingMs = Math.max(0, earliestHoldExpiryMs - nowServerMs);
+    const totalHoldMs = Math.max(1, holdDurationMinutes * 60 * 1000);
+    const pct = Math.min(100, (remainingMs / totalHoldMs) * 100);
+
     countdownEl.textContent = formatRemaining(remainingMs);
-    if (remainingMs <= 60000) {
-      countdownEl.classList.add("urgent");
-    } else {
-      countdownEl.classList.remove("urgent");
-    }
+    countdownBarEl.style.width = pct.toFixed(1) + "%";
+
+    const isUrgent = remainingMs <= 60000;
+    countdownEl.classList.toggle("urgent", isUrgent);
+    countdownBarEl.classList.toggle("urgent", isUrgent);
   }
 
   function startCountdown() {
@@ -395,9 +600,9 @@
     const previousHeldCount = seats.filter((s) => s.held_by_me).length;
     seats = data.seats;
     maxSeats = data.max_seats_per_hold || 6;
+    holdDurationMinutes = data.hold_duration_minutes || 5;
     serverTimeOffsetMs = Date.parse(data.server_time) - Date.now();
 
-    // Preserve user selection unless a selected seat became held or sold on the server.
     const removedCodes = [];
     for (const id of Array.from(selectedIds)) {
       const seat = seats.find((s) => s.id === id);
@@ -414,7 +619,6 @@
       );
     }
 
-    // Drop any suggested seats that are no longer free.
     if (suggestedSeats.length > 0) {
       suggestedSeats = suggestedSeats.filter((s) => {
         const latest = seats.find((item) => item.id === s.id);
@@ -628,7 +832,6 @@
       const data = await resp.json();
       if (!resp.ok) {
         if (resp.status === 409) {
-          // Remove only the taken seats so still-free selected seats stay selected.
           if (Array.isArray(data.unavailable_seat_ids)) {
             for (const takenId of data.unavailable_seat_ids) {
               selectedIds.delete(takenId);
@@ -810,6 +1013,28 @@
     }
   }
 
+  for (const pill of statPills) {
+    pill.addEventListener("click", () => {
+      const target = pill.dataset.statusFilter;
+      statusFilter = statusFilter === target && target !== "all" ? "all" : target;
+      renderSeats();
+    });
+  }
+
+  priceFilterEl.addEventListener("change", () => {
+    priceFilter = priceFilterEl.value;
+    renderSeats();
+  });
+
+  clearFiltersBtn.addEventListener("click", () => {
+    statusFilter = "all";
+    rowFilter = "all";
+    priceFilter = "all";
+    priceFilterEl.value = "all";
+    renderSeats();
+  });
+
+  clearSelectionBtn.addEventListener("click", clearSelection);
   holdBtn.addEventListener("click", holdSelected);
   payBtn.addEventListener("click", payHeldSeats);
   refreshBtn.addEventListener("click", () => refreshAll(false, false));
